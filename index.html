@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Salto vertical · perfiles y potencia</title>
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#15202b;--mute:#5d6b79;--line:#cfd7de;--blue:#1f4fd8;--hot:#e8460f;--grn:#14966a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1720;--card:#17212b;--ink:#e8edf2;--mute:#93a1af;--line:#26323e;--blue:#7b9bff;--hot:#ff8250;--grn:#4fd19e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif;padding:16px;max-width:560px;margin-inline:auto}
+h1{font-size:1.5rem;margin:4px 0 12px;letter-spacing:-.01em}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+select,.sm{padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
+#prof{flex:1;min-width:0}
+.sm{cursor:pointer;font-weight:600}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);border:2px solid var(--ink);border-radius:10px;overflow:hidden;margin-bottom:8px}
+.seg button{padding:11px 2px;border:0;background:transparent;color:var(--ink);font:600 .9rem inherit;font-family:inherit;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.hint,#pinfo{color:var(--mute);font-size:.9rem;margin:0 0 12px}
+.btn{flex:1;display:block;text-align:center;background:var(--blue);color:#fff;padding:14px;border-radius:10px;font-weight:700;cursor:pointer}
+.btn[aria-disabled=true]{opacity:.5;pointer-events:none}
+.stage{position:relative;background:#000;border-radius:10px;overflow:hidden;display:none}
+.stage video,.stage canvas{display:block;width:100%}
+.stage canvas{position:absolute;inset:0;height:100%}
+progress{width:100%;height:8px;margin:10px 0;display:none}
+#msg{color:var(--mute);font-size:.9rem;min-height:1.3em}
+#msg.err{color:var(--hot)}
+.res{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:12px;display:none}
+.big{font-size:3.4rem;font-weight:800;letter-spacing:-.03em;line-height:1}
+.big small{font-size:1.1rem;font-weight:600;color:var(--mute)}
+#chart{width:100%;height:150px;display:block;margin:10px 0}
+.mx{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mx div{border-top:1px solid var(--line);padding-top:6px;font-size:.85rem;color:var(--mute)}
+.mx b{display:block;font-size:1.1rem;color:var(--ink)}
+#det{font-size:.85rem;color:var(--mute);margin-top:10px}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:.9rem}
+th,td{text-align:left;padding:7px 3px;border-bottom:1px solid var(--line)}
+.x{border:0;background:none;color:var(--hot);font-size:1.2rem;cursor:pointer}
+.sum{margin-top:10px;font-weight:600}
+.trim{margin:10px 0}.trim label{display:block;font-size:.9rem;margin-bottom:6px}.trim input[type=range]{width:100%}.chk{display:block;margin:0 0 12px;font-size:.9rem}#ser{margin-top:10px;font-weight:600;display:none}#go{border:0;width:100%;font:inherit;font-weight:700}
+</style>
+</head>
+<body>
+<h1>Salto vertical</h1>
+
+<div class="row"><select id="prof" aria-label="Perfil"></select>
+<button class="sm" id="newp">+ Perfil</button><button class="sm" id="editp">Editar</button></div>
+<p id="pinfo"></p>
+
+<div class="seg" role="group" aria-label="Tipo de salto">
+ <button data-m="SJ">SJ</button><button data-m="CMJ">CMJ</button><button data-m="ABA">Abalakov</button><button data-m="RJ">Consecutivos</button>
+</div>
+<p class="hint" id="hint"></p>
+<label class="chk"><input type="checkbox" id="p3"> Protocolo de 3 intentos (mejor, promedio y CV)</label>
+
+<div class="row">
+ <label class="btn" id="pick" aria-disabled="true">Grabar o elegir video
+  <input id="file" type="file" accept="video/*" capture="environment" hidden></label>
+ <select id="fps" aria-label="Cuadros por segundo"><option value="0" selected>fps: auto</option><option value="30">30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="240">240 fps</option></select>
+</div>
+<div id="msg">Cargando modelo de detección…</div>
+<progress id="prog" value="0" max="1"></progress>
+<div class="stage" id="stage"><video id="v" playsinline muted></video><canvas id="ov"></canvas></div>
+<div class="trim" id="trim" style="display:none">
+ <label>Inicio: <b id="ts">0</b> s<input type="range" id="t0" min="0" max="1" step="0.02" value="0"></label>
+ <label>Fin: <b id="te">0</b> s<input type="range" id="t1" min="0" max="1" step="0.02" value="1"></label>
+ <div class="hint" id="tinfo"></div>
+ <button class="btn" id="go">Analizar tramo</button>
+</div>
+
+<div class="res" id="res">
+ <div class="big"><span id="h">–</span><small id="hu"> cm</small></div>
+ <canvas id="chart"></canvas>
+ <div class="mx" id="mx"></div>
+ <div id="det"></div>
+ <div class="hint" style="margin-top:6px">Válido solo si caíste con las piernas extendidas: si flexionás en el aire, la altura sale inflada.</div>
+</div>
+
+<div id="ser"></div>
+<table id="tbl" style="display:none"><thead><tr><th>Fecha</th><th>Tipo</th><th>Altura</th><th>Clave</th><th></th></tr></thead><tbody></tbody></table>
+<div class="sum" id="sum"></div>
+<canvas id="evo" style="display:none;width:100%;height:140px;margin-top:10px"></canvas><div class="hint" id="leg"></div>
+<div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="sm" id="csv" style="display:none">Exportar CSV del perfil</button><button class="sm" id="bak">Backup de perfiles</button><label class="sm">Importar backup<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
+
+<script type="module">
+import {PoseLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const $=s=>document.querySelector(s),G=9.81;
+const MODES={SJ:"SJ",CMJ:"CMJ",ABA:"Abalakov",RJ:"Consec."};
+const HINTS={
+ SJ:"SJ: bajá a 90° de rodilla, frená 2 s y saltá sin contramovimiento, manos en la cadera.",
+ CMJ:"CMJ: manos en la cadera, bajá rápido y saltá lo más alto posible.",
+ ABA:"Abalakov: igual que el CMJ pero con balanceo libre de brazos.",
+ RJ:"Consecutivos: 5 a 10 saltos seguidos, contacto mínimo con el piso y máxima altura, manos en la cadera."};
+let mode="CMJ",lm=null,db=[],cur=null,ser=[],fpsAuto=0,busy=false;
+try{db=JSON.parse(localStorage.getItem("sv")||"[]")}catch{}
+const save=()=>{try{localStorage.setItem("sv",JSON.stringify(db))}catch{}};
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const msg=(t,e)=>{$("#msg").textContent=t;$("#msg").className=e?"err":""};
+const once=(el,ev)=>new Promise(r=>{const f=()=>{el.removeEventListener(ev,f);r()};el.addEventListener(ev,f);setTimeout(f,1500)});
+const med=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length/2)];
+const avg=a=>a.reduce((s,x)=>s+x,0)/a.length;
+
+/* ---------- modo ---------- */
+function setMode(m){mode=m;document.querySelectorAll(".seg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.m==m));
+ $("#hint").textContent=HINTS[m]+" Celular fijo, de costado, cuerpo completo en cuadro y 1 s quieto antes de empezar. Caé con las piernas extendidas: si flexionás en el aire, la altura sale inflada. Se analizan hasta "+(m=="RJ"?15:8)+" s: recortá el video para elegir el tramo.";
+ ser=[];$("#ser").style.display="none";if($("#trim").style.display!="none")updTrim();}
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>setMode(b.dataset.m));setMode("CMJ");
+
+/* ---------- perfiles ---------- */
+function ask(p){
+ const name=(prompt("Nombre del atleta",p?p.name:"")||"").trim();if(!name)return;
+ const mass=parseFloat((prompt("Peso corporal (kg)",p?p.mass:"")||"").replace(",","."));
+ if(!(mass>20&&mass<250))return alert("Peso inválido");
+ const cm=parseFloat((prompt("Estatura (cm, opcional)",p&&p.cm?p.cm:"")||"").replace(",","."))||0;
+ if(p){Object.assign(p,{name,mass,cm})}else{p={id:Date.now(),name,mass,cm,tr:[]};db.push(p)}
+ save();renderProf(p.id);
+}
+function renderProf(id){
+ $("#prof").innerHTML=db.length?db.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(""):'<option value="">Sin perfiles</option>';
+ if(id)$("#prof").value=id;
+ cur=db.find(p=>p.id==$("#prof").value)||null;
+ $("#pinfo").textContent=cur?`${cur.mass} kg${cur.cm?" · "+cur.cm+" cm":""} · ${cur.tr.length} registros`:"Creá un perfil para empezar.";
+ $("#res").style.display="none";table();
+}
+$("#prof").onchange=()=>{ser=[];$("#ser").style.display="none";renderProf()};
+$("#newp").onclick=()=>ask();
+$("#editp").onclick=()=>cur&&ask(cur);
+$("#pick").addEventListener("click",e=>{if(!cur){e.preventDefault();ask()}});
+
+/* ---------- modelo ---------- */
+(async()=>{
+ const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+ const mk=d=>PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",delegate:d},runningMode:"IMAGE",numPoses:1});
+ try{lm=await mk("GPU")}catch{lm=await mk("CPU")}
+ msg("Listo. Grabá un salto o elegí un video.");$("#pick").setAttribute("aria-disabled","false");
+})().catch(()=>msg("No se pudo cargar el modelo. Hace falta conexión a internet.",1));
+
+$("#file").onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{await load(f)}catch(err){msg("Error al cargar el video: "+err.message,1)}
+ $("#file").value="";
+};
+async function detFps(v){
+ if(!v.getVideoPlaybackQuality)return 0;
+ try{await v.play()}catch{return 0}
+ await new Promise(r=>setTimeout(r,800));
+ const n=v.getVideoPlaybackQuality().totalVideoFrames,t=v.currentTime;v.pause();v.currentTime=0;
+ if(!(t>.2&&n>5))return 0;
+ const f=n/t;return[24,25,30,50,60,90,120,240].reduce((a,b)=>Math.abs(b-f)<Math.abs(a-f)?b:a);
+}
+async function load(f){
+ const v=$("#v"),ov=$("#ov");
+ $("#res").style.display="none";
+ v.src=URL.createObjectURL(f);await once(v,"loadedmetadata");
+ ov.width=v.videoWidth;ov.height=v.videoHeight;ov.getContext("2d").clearRect(0,0,ov.width,ov.height);
+ $("#stage").style.display="block";
+ const d=Math.floor(v.duration*50)/50;
+ $("#t0").max=$("#t1").max=d;$("#t0").value=0;$("#t1").value=d;
+ $("#trim").style.display="block";updTrim();
+ fpsAuto=0;
+ if(+$("#fps").value==0){msg("Detectando fps…");fpsAuto=await detFps(v)}
+ msg(+$("#fps").value?"Video cargado.":fpsAuto?`Video cargado (${fpsAuto} fps detectados). Si es cámara lenta del iPhone, elegí los fps reales a mano.`:"No se pudieron detectar los fps: se usarán 60. Elegilos a mano si no es así.");
+}
+function updTrim(){
+ const a=+$("#t0").value,b=+$("#t1").value,lim=mode=="RJ"?15:8;
+ $("#ts").textContent=a.toFixed(2);$("#te").textContent=b.toFixed(2);
+ $("#tinfo").textContent=`Tramo de ${(b-a).toFixed(1)} s.`+(b-a>lim?` Solo se analizan ${lim} s desde el inicio: acortá el fin.`:"")+" Empezá con la persona quieta (al menos 0,4 s) y cortá los cuadros muertos antes y después del salto.";
+}
+$("#t0").oninput=()=>{const a=$("#t0"),b=$("#t1");if(+a.value>+b.value-.3)a.value=Math.max(0,+b.value-.3);$("#v").currentTime=+a.value;updTrim()};
+$("#t1").oninput=()=>{const a=$("#t0"),b=$("#t1");if(+b.value<+a.value+.3)b.value=Math.min(+b.max,+a.value+.3);$("#v").currentTime=+b.value;updTrim()};
+$("#go").onclick=async()=>{
+ if(busy)return;if(!cur){ask();if(!cur)return}
+ busy=true;$("#go").disabled=true;$("#pick").setAttribute("aria-disabled","true");
+ try{await analyze()}catch(err){msg("Error al analizar: "+err.message,1)}
+ busy=false;$("#go").disabled=false;$("#pick").setAttribute("aria-disabled","false");
+};
+
+async function analyze(){
+ const v=$("#v"),ov=$("#ov"),ctx=ov.getContext("2d");
+ $("#res").style.display="none";
+ const fps=+$("#fps").value||fpsAuto||60,dt=1/fps,s0=+$("#t0").value,N=Math.floor(Math.min(+$("#t1").value-s0,mode=="RJ"?15:8)*fps);
+ if(N<12)return msg("El tramo es demasiado corto.",1);
+ const P=$("#prog");P.style.display="block";P.max=N;
+ const S=[];
+ for(let i=0;i<N;i++){
+  v.currentTime=s0+(i+.5)*dt;await once(v,"seeked");
+  const p=lm.detect(v).landmarks[0];
+  ctx.clearRect(0,0,ov.width,ov.height);
+  if(p){
+   S.push({t:(i+.5)*dt,f:(p[29].y+p[30].y+p[31].y+p[32].y)/4,head:p[0].y});
+   ctx.fillStyle="#ff5a1f";
+   [0,11,12,23,24,25,26,27,28,29,30,31,32].forEach(k=>{ctx.beginPath();ctx.arc(p[k].x*ov.width,p[k].y*ov.height,Math.max(4,ov.width/160),0,7);ctx.fill()});
+  }
+  P.value=i;msg(`Analizando cuadro ${i+1} de ${N}`);
+ }
+ P.style.display="none";
+ const r=measure(S,dt);
+ if(r.error){msg(r.error,1);return}
+ const c=calc(r.J,cur.mass);
+ cur.tr.push({d:Date.now(),m:mode,h:c.h,T:c.T,key:c.key,mx:c.mx,det:c.det});save();
+ show(r,c);renderProf(cur.id);$("#res").style.display="block";
+ msg(`Guardado en el perfil de ${cur.name}.`);serie(c);
+}
+
+function serie(c){
+ const b=$("#ser");
+ if(mode=="RJ"||!$("#p3").checked){ser=[];b.style.display="none";return}
+ if(ser.length>=3)ser=[];
+ ser.push(c.h);b.style.display="block";
+ if(ser.length<3){b.textContent=`Intento ${ser.length} de 3. Repetí el salto.`;return}
+ const m=avg(ser),sd=Math.sqrt(ser.reduce((s,x)=>s+(x-m)**2,0)/2);
+ b.textContent=`Serie completa · Mejor ${Math.max(...ser).toFixed(1)} cm · Promedio ${m.toFixed(1)} cm · CV ${(sd/m*100).toFixed(1)} % (menos de 5 % indica buena consistencia)`;
+}
+/* ---------- medición ---------- */
+function fit(S,y,l,r,dt){
+ let k=l;for(let i=l;i<=r;i++)if(y[i]>y[k])k=i;
+ const m=[[0,0,0],[0,0,0],[0,0,0]],q=[0,0,0];
+ for(let i=l;i<=r;i++){const x=S[i].t-S[k].t,u=[x*x,x,1];
+  for(let a=0;a<3;a++){q[a]+=u[a]*y[i];for(let b=0;b<3;b++)m[a][b]+=u[a]*u[b]}}
+ const det=M=>M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1])-M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0])+M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
+ const sol=c=>det(m.map((row,i)=>row.map((val,j)=>j==c?q[i]:val)))/det(m);
+ const a=sol(0),b=sol(1),c=sol(2);
+ if(!(a<0))return null;
+ const D=b*b-4*a*c;if(!(D>0))return null;
+ const T=Math.sqrt(D)/-a,h=G*T*T/8*100;
+ if(h<3||h>120)return null;
+ const lo=(-b+Math.sqrt(D))/(2*a),hi=(-b-Math.sqrt(D))/(2*a);
+ return{T,h,a,b,c,tk:S[k].t,to:S[k].t+lo,ld:S[k].t+hi,peak:y[k],err:G*T*dt/4*100};
+}
+function measure(S,dt){
+ if(S.length<12)return{error:"No se detectó a la persona. Probá con más luz y cuerpo completo en cuadro."};
+ const n0=S.filter(s=>s.t-S[0].t<.4);
+ const base=-med(n0.map(s=>s.f)),body=med(n0.map(s=>s.f-s.head));
+ const y=S.map(s=>-s.f-base),thr=.03*body,J=[];
+ for(let i=0;i<y.length;i++)if(y[i]>thr){
+  const l=i;while(i<y.length-1&&y[i+1]>thr)i++;
+  if(i-l>=3){const j=fit(S,y,l,i,dt);if(j)J.push(j)}
+ }
+ if(!J.length)return{error:"No se detectó un salto claro. Verificá que el video empiece con la persona quieta, y usá más fps."};
+ if(mode=="RJ"){if(J.length<2)return{error:"Se detectó un solo salto. Para consecutivos grabá al menos 2 seguidos."};return{t:S.map(s=>s.t),y,J}}
+ return{t:S.map(s=>s.t),y,J:[J.reduce((a,b)=>b.h>a.h?b:a)]};
+}
+
+/* ---------- cálculos ---------- */
+function calc(J,mass){
+ const f=(x,d=1)=>x.toFixed(d),mx=[];
+ if(mode!="RJ"){
+  const j=J[0],h=j.h,v=G*j.T/2,sp=60.7*h+45.3*mass-2055,hp=61.9*h+36*mass-1822;
+  mx.push(["Tiempo de vuelo",f(j.T*1000,0)+" ms"],["Error por cuadro","± "+f(j.err)+" cm"],
+   ["Velocidad de despegue",f(v,2)+" m/s"],["Energía de despegue",f(.5*mass*v*v,0)+" J"],
+   ["Potencia pico (Sayers)",f(sp,0)+" W"],["Potencia pico (Harman)",f(hp,0)+" W"],
+   ["Pot. relativa (Sayers)",f(sp/mass,1)+" W/kg"],["Pot. relativa (Harman)",f(hp/mass,1)+" W/kg"]);
+  return{h,T:j.T,mx,det:"",key:f(sp/mass,1)+" W/kg"};
+ }
+ const n=J.length,H=J.map(j=>j.h),F=J.map(j=>j.T),C=J.slice(1).map((j,i)=>j.to-J[i].ld);
+ const rsi=C.map((c,i)=>H[i+1]/100/c),Tf=F.reduce((a,b)=>a+b,0),Tc=C.reduce((a,b)=>a+b,0),Tt=Tf+Tc;
+ const bosco=G*G*Tf*Tt/(4*n*(Tt-Tf)),fat=(H[0]-H[n-1])/H[0]*100;
+ mx.push(["Saltos detectados",n],["Altura promedio",f(avg(H))+" cm"],["Altura máxima",f(Math.max(...H))+" cm"],
+  ["Vuelo promedio",f(avg(F)*1000,0)+" ms"],["Contacto promedio",f(avg(C)*1000,0)+" ms"],
+  ["RSI promedio",f(avg(rsi),2)+" m/s"],["RSI máximo",f(Math.max(...rsi),2)],
+  ["Caída primero→último",f(fat)+" %"],["Pot. media relativa (Bosco)",f(bosco,1)+" W/kg"],["Pot. media absoluta (Bosco)",f(bosco*mass,0)+" W"]);
+ const det=J.map((j,i)=>`${i+1}: ${f(j.h)} cm${i?" / "+f(C[i-1]*1000,0)+" ms":""}`).join("  ·  ");
+ return{h:avg(H),T:avg(F),mx,det,key:"RSI "+f(avg(rsi),2)};
+}
+
+/* ---------- salida ---------- */
+function show(r,c){
+ $("#h").textContent=c.h.toFixed(1);$("#hu").textContent=mode=="RJ"?" cm promedio":" cm";
+ $("#mx").innerHTML=c.mx.map(([a,b])=>`<div>${a}<b>${b}</b></div>`).join("");
+ $("#det").textContent=c.det?"Salto / contacto previo → "+c.det:"";
+ chart(r);
+}
+function chart(r){
+ const cv=$("#chart"),dpr=devicePixelRatio||1;cv.width=cv.clientWidth*dpr;cv.height=150*dpr;
+ const g=cv.getContext("2d");g.scale(dpr,dpr);const W=cv.clientWidth,H=150,pad=8,css=getComputedStyle(document.body);
+ const t0=r.t[0],t1=r.t.at(-1),ymax=Math.max(...r.J.map(j=>j.peak))*1.15,ymin=Math.min(0,...r.y);
+ const X=t=>pad+(t-t0)/(t1-t0)*(W-2*pad),Y=v=>H-pad-(v-ymin)/(ymax-ymin)*(H-2*pad);
+ g.strokeStyle=css.getPropertyValue("--line");g.beginPath();g.moveTo(pad,Y(0));g.lineTo(W-pad,Y(0));g.stroke();
+ g.strokeStyle=css.getPropertyValue("--blue");g.lineWidth=2;g.beginPath();
+ r.t.forEach((t,i)=>i?g.lineTo(X(t),Y(r.y[i])):g.moveTo(X(t),Y(r.y[i])));g.stroke();
+ g.strokeStyle=css.getPropertyValue("--hot");
+ for(const j of r.J){
+  g.setLineDash([5,4]);g.beginPath();
+  for(let i=0;i<=30;i++){const t=j.to+(j.ld-j.to)*i/30,x=t-j.tk,v=j.a*x*x+j.b*x+j.c;i?g.lineTo(X(t),Y(v)):g.moveTo(X(t),Y(v))}g.stroke();
+  g.setLineDash([]);[j.to,j.ld].forEach(t=>{g.beginPath();g.moveTo(X(t),Y(0)-6);g.lineTo(X(t),Y(0)+6);g.stroke()});
+ }
+}
+function table(){
+ const T=$("#tbl"),p=cur;
+ if(!p||!p.tr.length){T.style.display="none";$("#sum").textContent="";$("#csv").style.display="none";$("#evo").style.display="none";$("#leg").textContent="";return}
+ T.style.display="table";$("#csv").style.display="inline-block";
+ $("#tbl tbody").innerHTML=p.tr.map((x,i)=>`<tr><td>${new Date(x.d).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})}</td><td>${MODES[x.m]}</td><td>${x.h.toFixed(1)} cm</td><td>${esc(String(x.key))}</td><td><button class="x" data-i="${i}" aria-label="Borrar">×</button></td></tr>`).reverse().join("");
+ const best=m=>Math.max(0,...p.tr.filter(x=>x.m==m).map(x=>x.h)),sj=best("SJ"),cm=best("CMJ"),ab=best("ABA"),o=[];
+ if(sj)o.push(`SJ ${sj.toFixed(1)} cm`);if(cm)o.push(`CMJ ${cm.toFixed(1)} cm`);if(ab)o.push(`Abalakov ${ab.toFixed(1)} cm`);
+ if(sj&&cm)o.push(`Uso del elástico (CMJ/SJ) ${((cm/sj-1)*100).toFixed(1)} %`);
+ if(cm&&ab)o.push(`Aporte de brazos (ABA/CMJ) ${((ab/cm-1)*100).toFixed(1)} %`);
+ $("#sum").textContent="Mejores marcas: "+o.join(" · ");evo(p);
+}
+$("#tbl").onclick=e=>{const b=e.target.closest(".x");if(!b||!confirm("¿Borrar este registro?"))return;cur.tr.splice(+b.dataset.i,1);save();renderProf(cur.id)};
+$("#csv").onclick=()=>{
+ const rows=[["fecha","tipo","altura_cm","vuelo_ms","detalle"],...cur.tr.map(x=>[new Date(x.d).toISOString().slice(0,10),MODES[x.m],x.h.toFixed(1),(x.T*1000).toFixed(0),x.mx.map(a=>a.join(": ")).join(" | ")])];
+ dl(`${cur.name}-saltos.csv`,new Blob([rows.map(r=>r.map(c=>`"${c}"`).join(",")).join("\n")],{type:"text/csv"}));
+};
+function evo(p){
+ const cv=$("#evo"),pts=p.tr.map((x,i)=>({i,m:x.m,h:x.h})).filter(x=>x.m!="RJ");
+ if(pts.length<2){cv.style.display="none";$("#leg").textContent="";return}
+ cv.style.display="block";const dpr=devicePixelRatio||1;cv.width=cv.clientWidth*dpr;cv.height=140*dpr;
+ const g=cv.getContext("2d");g.scale(dpr,dpr);const W=cv.clientWidth,H=140,pad=24,css=getComputedStyle(document.body);
+ const hs=pts.map(x=>x.h),lo=Math.min(...hs)-2,hi=Math.max(...hs)+2,n=p.tr.length-1||1;
+ const X=i=>pad+i/n*(W-pad-8),Y=h=>H-14-(h-lo)/(hi-lo)*(H-26),col={SJ:"--grn",CMJ:"--blue",ABA:"--hot"};
+ g.font="11px sans-serif";g.fillStyle=css.getPropertyValue("--mute");g.fillText(hi.toFixed(0),0,12);g.fillText(lo.toFixed(0),0,H-4);
+ for(const m in col){const s=pts.filter(x=>x.m==m);if(!s.length)continue;
+  g.strokeStyle=g.fillStyle=css.getPropertyValue(col[m]);g.lineWidth=2;g.beginPath();
+  s.forEach((x,k)=>k?g.lineTo(X(x.i),Y(x.h)):g.moveTo(X(x.i),Y(x.h)));g.stroke();
+  s.forEach(x=>{g.beginPath();g.arc(X(x.i),Y(x.h),3,0,7);g.fill()})}
+ $("#leg").innerHTML='<span style="color:var(--grn)">■ SJ</span> <span style="color:var(--blue)">■ CMJ</span> <span style="color:var(--hot)">■ Abalakov</span> · altura (cm) por registro, en orden';
+}
+async function dl(name,blob){
+ const f=new File([blob],name,{type:blob.type});
+ if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]});return}catch(e){if(e.name=="AbortError")return}}
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();
+}
+$("#bak").onclick=()=>db.length?dl("saltos-backup-"+new Date().toISOString().slice(0,10)+".json",new Blob([JSON.stringify(db)],{type:"application/json"})):alert("No hay perfiles para guardar.");
+$("#imp").onchange=async e=>{
+ const f=e.target.files[0];e.target.value="";if(!f)return;
+ try{
+  const a=JSON.parse(await f.text());
+  if(!Array.isArray(a)||!a.length||a.some(p=>!p.id||typeof p.name!="string"||typeof p.mass!="number"||!Array.isArray(p.tr)||p.tr.some(x=>typeof x.h!="number"||typeof x.T!="number"||typeof x.d!="number"||!MODES[x.m]||!Array.isArray(x.mx))))throw 0;
+  if(!confirm(`Importar ${a.length} perfil(es)? Si ya existen, se reemplazan por los del archivo.`))return;
+  a.forEach(p=>{const i=db.findIndex(q=>q.id==p.id);i<0?db.push(p):db[i]=p});
+  save();renderProf(a[0].id);msg("Backup importado.");
+ }catch{alert("El archivo no es un backup válido.")}
+};
+renderProf();
+</script>
+</body>
+</html>
