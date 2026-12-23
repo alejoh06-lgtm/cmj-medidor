@@ -181,20 +181,43 @@ async function analyze(){
  $("#res").style.display="none";
  const fps=+$("#fps").value||fpsAuto||60,dt=1/fps,s0=+$("#t0").value,N=Math.floor(Math.min(+$("#t1").value-s0,mode=="RJ"?15:8)*fps);
  if(N<12)return msg("El tramo es demasiado corto.",1);
- const P=$("#prog");P.style.display="block";P.max=N;
- const S=[];
- for(let i=0;i<N;i++){
+ /* Cuadros achicados a 480 px: MediaPipe igual trabaja a 256 px por dentro, así que no se pierde precisión */
+ const sc=Math.min(1,480/Math.max(v.videoWidth,v.videoHeight)),off=document.createElement("canvas");
+ off.width=Math.round(v.videoWidth*sc);off.height=Math.round(v.videoHeight*sc);const oc=off.getContext("2d");
+ const P=$("#prog");P.style.display="block";
+ const got=new Map();let done=0,tot=0;
+ async function frame(i,draw){
   v.currentTime=s0+(i+.5)*dt;await once(v,"seeked");
-  const p=lm.detect(v).landmarks[0];
-  ctx.clearRect(0,0,ov.width,ov.height);
-  if(p){
-   S.push({t:(i+.5)*dt,f:(p[29].y+p[30].y+p[31].y+p[32].y)/4,head:p[0].y});
-   ctx.fillStyle="#ff5a1f";
-   [0,11,12,23,24,25,26,27,28,29,30,31,32].forEach(k=>{ctx.beginPath();ctx.arc(p[k].x*ov.width,p[k].y*ov.height,Math.max(4,ov.width/160),0,7);ctx.fill()});
+  oc.drawImage(v,0,0,off.width,off.height);
+  const p=lm.detect(off).landmarks[0];
+  got.set(i,p?{t:(i+.5)*dt,f:(p[29].y+p[30].y+p[31].y+p[32].y)/4,head:p[0].y}:null);
+  done++;
+  if(draw){
+   ctx.clearRect(0,0,ov.width,ov.height);
+   if(p){ctx.fillStyle="#ff5a1f";[0,11,12,23,24,25,26,27,28,29,30,31,32].forEach(k=>{ctx.beginPath();ctx.arc(p[k].x*ov.width,p[k].y*ov.height,Math.max(4,ov.width/160),0,7);ctx.fill()})}
+   P.max=tot;P.value=done;
   }
-  P.value=i;msg(`Analizando cuadro ${i+1} de ${N}`);
  }
+ /* Pasada 1 (rápida): ~15 cuadros por segundo para ubicar los vuelos */
+ const CS=Math.max(1,Math.round(fps/15)),coarse=[];
+ for(let i=0;i<N;i+=CS)coarse.push(i);
+ tot=coarse.length;
+ for(const i of coarse){await frame(i,true);msg(`Buscando el salto… ${done} de ${tot}`)}
+ const C=coarse.map(i=>got.get(i)).filter(Boolean);
+ let fine=[];
+ if(C.length>=6){
+  const n0=C.filter(s=>s.t-C[0].t<.4),base=-med(n0.map(s=>s.f)),body=med(n0.map(s=>s.f-s.head)),thr=.02*body;
+  const W=Math.ceil(.35*fps)+CS,mark=new Set();
+  coarse.forEach(i=>{const s=got.get(i);if(s&&-s.f-base>thr)for(let k=Math.max(0,i-W);k<=Math.min(N-1,i+W);k++)mark.add(k)});
+  fine=[...mark].filter(k=>!got.has(k)).sort((a,b)=>a-b);
+ }
+ /* Si la pasada rápida no ubicó ningún vuelo, se analiza todo cuadro por cuadro (como antes) */
+ if(!fine.length)for(let i=0;i<N;i++)if(!got.has(i))fine.push(i);
+ /* Pasada 2 (fina): todos los cuadros, solo alrededor de cada vuelo */
+ tot+=fine.length;
+ for(let j=0;j<fine.length;j++){const dr=j%5==0||j==fine.length-1;await frame(fine[j],dr);if(dr)msg(`Midiendo el salto… ${done} de ${tot}`)}
  P.style.display="none";
+ const S=[...got.keys()].sort((a,b)=>a-b).map(i=>got.get(i)).filter(Boolean);
  const r=measure(S,dt);
  if(r.error){msg(r.error,1);return}
  const c=calc(r.J,cur.mass);
