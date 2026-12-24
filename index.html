@@ -38,6 +38,7 @@ table{width:100%;border-collapse:collapse;margin-top:14px;font-size:.9rem}
 th,td{text-align:left;padding:7px 3px;border-bottom:1px solid var(--line)}
 .x{border:0;background:none;color:var(--hot);font-size:1.2rem;cursor:pointer}
 .sum{margin-top:10px;font-weight:600}
+#cmp{flex:1;min-width:0}#cmpbox table{margin-top:0;margin-bottom:12px}#cmpbox td:not(:first-child),#cmpbox th:not(:first-child){text-align:right}
 .trim{margin:10px 0}.trim label{display:block;font-size:.9rem;margin-bottom:6px}.trim input[type=range]{width:100%}.chk{display:block;margin:0 0 12px;font-size:.9rem}#ser{margin-top:10px;font-weight:600;display:none}#go{border:0;width:100%;font:inherit;font-weight:700}
 </style>
 </head>
@@ -47,6 +48,8 @@ th,td{text-align:left;padding:7px 3px;border-bottom:1px solid var(--line)}
 <div class="row"><select id="prof" aria-label="Perfil"></select>
 <button class="sm" id="newp">+ Perfil</button><button class="sm" id="editp">Editar</button></div>
 <p id="pinfo"></p>
+<div class="row"><select id="cmp" aria-label="Comparar con"></select></div>
+<div id="cmpbox" style="display:none"></div>
 
 <div class="seg" role="group" aria-label="Tipo de salto">
  <button data-m="SJ">SJ</button><button data-m="CMJ">CMJ</button><button data-m="ABA">Abalakov</button><button data-m="RJ">Consecutivos</button>
@@ -56,12 +59,12 @@ th,td{text-align:left;padding:7px 3px;border-bottom:1px solid var(--line)}
 
 <div class="row">
  <label class="btn" id="pick" aria-disabled="true">Grabar o elegir video
-  <input id="file" type="file" accept="video/*" capture="environment" hidden></label>
+  <input id="file" type="file" accept="video/*" hidden></label>
  <select id="fps" aria-label="Cuadros por segundo"><option value="0" selected>fps: auto</option><option value="30">30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="240">240 fps</option></select>
 </div>
 <div id="msg">Cargando modelo de detección…</div>
 <progress id="prog" value="0" max="1"></progress>
-<div class="stage" id="stage"><video id="v" playsinline muted></video><canvas id="ov"></canvas></div>
+<div class="stage" id="stage"><video id="v" playsinline muted preload="auto" webkit-playsinline></video><canvas id="ov"></canvas></div>
 <div class="trim" id="trim" style="display:none">
  <label>Inicio: <b id="ts">0</b> s<input type="range" id="t0" min="0" max="1" step="0.02" value="0"></label>
  <label>Fin: <b id="te">0</b> s<input type="range" id="t1" min="0" max="1" step="0.02" value="1"></label>
@@ -92,12 +95,15 @@ const HINTS={
  CMJ:"CMJ: manos en la cadera, bajá rápido y saltá lo más alto posible.",
  ABA:"Abalakov: igual que el CMJ pero con balanceo libre de brazos.",
  RJ:"Consecutivos: 5 a 10 saltos seguidos, contacto mínimo con el piso y máxima altura, manos en la cadera."};
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform=="MacIntel"&&navigator.maxTouchPoints>1);
 let mode="CMJ",lm=null,db=[],cur=null,ser=[],fpsAuto=0,busy=false;
 try{db=JSON.parse(localStorage.getItem("sv")||"[]")}catch{}
+{const seen=new Set();db=db.filter(p=>p&&typeof p.name=="string"&&Array.isArray(p.tr));db.forEach((p,k)=>{if(!p.id||seen.has(String(p.id)))p.id=Date.now()+k+1;seen.add(String(p.id))})}
 const save=()=>{try{localStorage.setItem("sv",JSON.stringify(db))}catch{}};
 const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const msg=(t,e)=>{$("#msg").textContent=t;$("#msg").className=e?"err":""};
-const once=(el,ev)=>new Promise(r=>{const f=()=>{el.removeEventListener(ev,f);r()};el.addEventListener(ev,f);setTimeout(f,1500)});
+const once=(el,ev,ms=1500)=>new Promise(r=>{let ok=0;const f=()=>{if(ok++)return;el.removeEventListener(ev,f);r()};el.addEventListener(ev,f);setTimeout(f,ms)});
+const painted=(v,ms)=>v.requestVideoFrameCallback?new Promise(r=>{let ok=0;const f=()=>{if(!ok++)r()};v.requestVideoFrameCallback(f);setTimeout(f,ms)}):Promise.resolve();
 const med=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length/2)];
 const avg=a=>a.reduce((s,x)=>s+x,0)/a.length;
 
@@ -118,12 +124,30 @@ function ask(p){
 }
 function renderProf(id){
  $("#prof").innerHTML=db.length?db.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(""):'<option value="">Sin perfiles</option>';
- if(id)$("#prof").value=id;
- cur=db.find(p=>p.id==$("#prof").value)||null;
+ if(id)$("#prof").value=String(id);
+ cur=db.find(p=>String(p.id)==$("#prof").value)||db[0]||null;if(cur)$("#prof").value=String(cur.id);
  $("#pinfo").textContent=cur?`${cur.mass} kg${cur.cm?" · "+cur.cm+" cm":""} · ${cur.tr.length} registros`:"Creá un perfil para empezar.";
- $("#res").style.display="none";table();
+ $("#res").style.display="none";
+ const cv=$("#cmp").value,others=db.filter(p=>!cur||p.id!=cur.id);
+ $("#cmp").innerHTML='<option value="">Comparar con otro perfil…</option>'+others.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("");
+ $("#cmp").parentElement.style.display=others.length?"flex":"none";
+ if(others.some(p=>String(p.id)==cv))$("#cmp").value=cv;
+ try{table()}catch(e){console.error(e)}
+ try{compare()}catch(e){console.error(e)}
 }
-$("#prof").onchange=()=>{ser=[];$("#ser").style.display="none";renderProf()};
+function bests(p){const b=m=>Math.max(0,...p.tr.filter(x=>x.m==m).map(x=>x.h)),rj=p.tr.filter(x=>x.m=="RJ"),sj=b("SJ"),cm=b("CMJ"),ab=b("ABA");
+ const last=rj.length?rj.at(-1).key:"";return{sj,cm,ab,el:sj&&cm?(cm/sj-1)*100:0,br:cm&&ab?(ab/cm-1)*100:0,rj:last,n:p.tr.length}}
+function compare(){
+ const box=$("#cmpbox"),o=db.find(p=>String(p.id)==$("#cmp").value);
+ if(!cur||!o){box.style.display="none";box.innerHTML="";return}
+ const a=bests(cur),b=bests(o),c=(v,u)=>v?v.toFixed(1)+u:"–";
+ const rows=[["SJ mejor",c(a.sj," cm"),c(b.sj," cm")],["CMJ mejor",c(a.cm," cm"),c(b.cm," cm")],["Abalakov mejor",c(a.ab," cm"),c(b.ab," cm")],["Uso del elástico",c(a.el," %"),c(b.el," %")],["Aporte de brazos",c(a.br," %"),c(b.br," %")],["Consecutivos (último)",esc(a.rj||"–"),esc(b.rj||"–")],["Peso",cur.mass+" kg",o.mass+" kg"],["Registros",a.n,b.n]];
+ box.innerHTML=`<table><thead><tr><th></th><th>${esc(cur.name)}</th><th>${esc(o.name)}</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("")}</tbody></table>`;
+ box.style.display="block";
+}
+$("#prof").onchange=()=>{ser=[];$("#ser").style.display="none";renderProf($("#prof").value)};
+$("#prof").addEventListener("input",()=>$("#prof").onchange());
+$("#cmp").onchange=()=>{try{compare()}catch(e){console.error(e)}};
 $("#newp").onclick=()=>ask();
 $("#editp").onclick=()=>cur&&ask(cur);
 $("#pick").addEventListener("click",e=>{if(!cur){e.preventDefault();ask()}});
@@ -132,7 +156,9 @@ $("#pick").addEventListener("click",e=>{if(!cur){e.preventDefault();ask()}});
 (async()=>{
  const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
  const mk=d=>PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",delegate:d},runningMode:"IMAGE",numPoses:1});
- try{lm=await mk("GPU")}catch{lm=await mk("CPU")}
+ const t=document.createElement("canvas");t.width=t.height=64;t.getContext("2d").fillRect(0,0,64,64);
+ if(!IOS){try{lm=await mk("GPU");lm.detect(t)}catch{lm=null}}
+ if(!lm){lm=await mk("CPU");lm.detect(t)}
  msg("Listo. Grabá un salto o elegí un video.");$("#pick").setAttribute("aria-disabled","false");
 })().catch(()=>msg("No se pudo cargar el modelo. Hace falta conexión a internet.",1));
 
@@ -152,7 +178,10 @@ async function detFps(v){
 async function load(f){
  const v=$("#v"),ov=$("#ov");
  $("#res").style.display="none";
- v.src=URL.createObjectURL(f);await once(v,"loadedmetadata");
+ if(v.src)URL.revokeObjectURL(v.src);
+ v.src=URL.createObjectURL(f);v.load();await once(v,"loadedmetadata");
+ /* iOS no decodifica cuadros hasta reproducir: se reproduce un instante para "despertar" el video */
+ if(v.readyState<2){try{await v.play();v.pause()}catch{}await once(v,"loadeddata")}
  ov.width=v.videoWidth;ov.height=v.videoHeight;ov.getContext("2d").clearRect(0,0,ov.width,ov.height);
  $("#stage").style.display="block";
  const d=Math.floor(v.duration*50)/50;
@@ -181,13 +210,12 @@ async function analyze(){
  $("#res").style.display="none";
  const fps=+$("#fps").value||fpsAuto||60,dt=1/fps,s0=+$("#t0").value,N=Math.floor(Math.min(+$("#t1").value-s0,mode=="RJ"?15:8)*fps);
  if(N<12)return msg("El tramo es demasiado corto.",1);
- /* Cuadros achicados a 480 px: MediaPipe igual trabaja a 256 px por dentro, así que no se pierde precisión */
- const sc=Math.min(1,480/Math.max(v.videoWidth,v.videoHeight)),off=document.createElement("canvas");
- off.width=Math.round(v.videoWidth*sc);off.height=Math.round(v.videoHeight*sc);const oc=off.getContext("2d");
+ /* Cuadros achicados: MediaPipe trabaja a 256 px por dentro, así que no se pierde precisión */
+ const sc=Math.min(1,384/Math.max(v.videoWidth,v.videoHeight)),off=document.createElement("canvas");
+ off.width=Math.round(v.videoWidth*sc);off.height=Math.round(v.videoHeight*sc);const oc=off.getContext("2d",{willReadFrequently:false});
  const P=$("#prog");P.style.display="block";
  const got=new Map();let done=0,tot=0;
- async function frame(i,draw){
-  v.currentTime=s0+(i+.5)*dt;await once(v,"seeked");
+ function grab(i,draw){
   oc.drawImage(v,0,0,off.width,off.height);
   const p=lm.detect(off).landmarks[0];
   got.set(i,p?{t:(i+.5)*dt,f:(p[29].y+p[30].y+p[31].y+p[32].y)/4,head:p[0].y}:null);
@@ -198,23 +226,55 @@ async function analyze(){
    P.max=tot;P.value=done;
   }
  }
- /* Pasada 1 (rápida): ~15 cuadros por segundo para ubicar los vuelos */
- const CS=Math.max(1,Math.round(fps/15)),coarse=[];
- for(let i=0;i<N;i+=CS)coarse.push(i);
- tot=coarse.length;
- for(const i of coarse){await frame(i,true);msg(`Buscando el salto… ${done} de ${tot}`)}
- const C=coarse.map(i=>got.get(i)).filter(Boolean);
+ async function frame(i,draw){
+  const tt=s0+(i+.5)*dt,pp=IOS?painted(v,400):null;
+  v.currentTime=tt;await once(v,"seeked");
+  /* En iPhone "seeked" llega antes de que el cuadro esté listo: se espera a que se pinte */
+  if(pp)await pp;
+  grab(i,draw);
+ }
+ /* Pasada 1 (rápida): se reproduce el video y se toma ~1 cuadro cada 0,1 s, sin saltar cuadro por cuadro */
+ const CS=Math.max(1,Math.round(fps/10)),end=s0+N*dt;
+ tot=Math.ceil(N/CS);
+ let playedOK=false;
+ if(v.requestVideoFrameCallback){
+  try{
+   v.currentTime=s0;await once(v,"seeked");await painted(v,300);
+   v.playbackRate=IOS?1:2;
+   let next=0;
+   await new Promise((res,rej)=>{
+    let fin=0;const stop=()=>{if(fin++)return;v.pause();v.playbackRate=1;res()};
+    const cb=(now,md)=>{
+     if(fin)return;
+     const mt=md.mediaTime,i=Math.floor((mt-s0)/dt+.25);
+     if(mt>=end||v.ended)return stop();
+     if(i>=next&&i<N&&!got.has(i)){grab(i,true);msg(`Buscando el salto… ${Math.round((mt-s0)/(end-s0)*100)} %`);next=i+CS}
+     v.requestVideoFrameCallback(cb);
+    };
+    v.requestVideoFrameCallback(cb);
+    v.onended=stop;
+    v.play().catch(rej);
+    setTimeout(stop,((end-s0)/v.playbackRate+5)*1000);
+   });
+   v.onended=null;
+   playedOK=got.size>=Math.min(6,tot*.5);
+  }catch{v.pause();v.playbackRate=1}
+ }
+ if(!playedOK){got.clear();done=0;for(let i=0;i<N;i+=CS){await frame(i,true);msg(`Buscando el salto… ${done} de ${tot}`)}}
+ const coarse=[...got.keys()].sort((x,y)=>x-y),C=coarse.map(i=>got.get(i)).filter(Boolean);
  let fine=[];
  if(C.length>=6){
   const n0=C.filter(s=>s.t-C[0].t<.4),base=-med(n0.map(s=>s.f)),body=med(n0.map(s=>s.f-s.head)),thr=.02*body;
-  const W=Math.ceil(.35*fps)+CS,mark=new Set();
+  let gap=CS;for(let k=1;k<coarse.length;k++)gap=Math.max(gap,coarse[k]-coarse[k-1]);
+  /* Solo hace falta detalle en el vuelo: margen de un paso grueso + 0,08 s a cada lado */
+  const W=gap+Math.ceil(.08*fps),mark=new Set();
   coarse.forEach(i=>{const s=got.get(i);if(s&&-s.f-base>thr)for(let k=Math.max(0,i-W);k<=Math.min(N-1,i+W);k++)mark.add(k)});
   fine=[...mark].filter(k=>!got.has(k)).sort((a,b)=>a-b);
  }
  /* Si la pasada rápida no ubicó ningún vuelo, se analiza todo cuadro por cuadro (como antes) */
  if(!fine.length)for(let i=0;i<N;i++)if(!got.has(i))fine.push(i);
  /* Pasada 2 (fina): todos los cuadros, solo alrededor de cada vuelo */
- tot+=fine.length;
+ tot=done+fine.length;
  for(let j=0;j<fine.length;j++){const dr=j%5==0||j==fine.length-1;await frame(fine[j],dr);if(dr)msg(`Midiendo el salto… ${done} de ${tot}`)}
  P.style.display="none";
  const S=[...got.keys()].sort((a,b)=>a-b).map(i=>got.get(i)).filter(Boolean);
@@ -351,8 +411,9 @@ $("#imp").onchange=async e=>{
   const a=JSON.parse(await f.text());
   if(!Array.isArray(a)||!a.length||a.some(p=>!p.id||typeof p.name!="string"||typeof p.mass!="number"||!Array.isArray(p.tr)||p.tr.some(x=>typeof x.h!="number"||typeof x.T!="number"||typeof x.d!="number"||!MODES[x.m]||!Array.isArray(x.mx))))throw 0;
   if(!confirm(`Importar ${a.length} perfil(es)? Si ya existen, se reemplazan por los del archivo.`))return;
-  a.forEach(p=>{const i=db.findIndex(q=>q.id==p.id);i<0?db.push(p):db[i]=p});
-  save();renderProf(a[0].id);msg("Backup importado.");
+  a.forEach(p=>{const i=db.findIndex(q=>String(q.id)==String(p.id));i<0?db.push(p):db[i]=p});
+  {const seen=new Set();db.forEach((p,k)=>{if(seen.has(String(p.id)))p.id=Date.now()+k+1;seen.add(String(p.id))})}
+  save();renderProf(a[0].id);msg(`Backup importado: ${db.length} perfiles. Cambiá de perfil con la lista de arriba.`);
  }catch{alert("El archivo no es un backup válido.")}
 };
 renderProf();
