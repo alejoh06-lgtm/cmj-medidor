@@ -77,6 +77,15 @@ th,td{text-align:left;padding:7px 3px;border-bottom:1px solid var(--line)}
  <canvas id="chart"></canvas>
  <div class="mx" id="mx"></div>
  <div id="det"></div>
+ <div id="man" style="display:none;margin-top:10px">
+  <button class="sm" id="manb">Corregir a mano (opcional)</button>
+  <div id="manp" style="display:none;margin-top:10px">
+   <p class="hint">Mové cada marca cuadro por cuadro y mirá el video arriba. Despegue: primer cuadro con los pies en el aire. Caída: primer cuadro tocando el piso.</p>
+   <div class="row"><span style="width:84px">Despegue</span><button class="sm" data-k="T" data-d="-1">◀</button><b id="mT" style="flex:1;text-align:center"></b><button class="sm" data-k="T" data-d="1">▶</button></div>
+   <div class="row"><span style="width:84px">Caída</span><button class="sm" data-k="L" data-d="-1">◀</button><b id="mL" style="flex:1;text-align:center"></b><button class="sm" data-k="L" data-d="1">▶</button></div>
+   <div class="row"><button class="sm" id="mok" style="flex:1">Guardar corrección</button><button class="sm" id="mx0">Volver al automático</button></div>
+  </div>
+ </div>
  <div class="hint" style="margin-top:6px">Válido solo si caíste con las piernas extendidas: si flexionás en el aire, la altura sale inflada.</div>
 </div>
 
@@ -96,7 +105,7 @@ const HINTS={
  ABA:"Abalakov: igual que el CMJ pero con balanceo libre de brazos.",
  RJ:"Consecutivos: 5 a 10 saltos seguidos, contacto mínimo con el piso y máxima altura, manos en la cadera."};
 const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform=="MacIntel"&&navigator.maxTouchPoints>1);
-let mode="CMJ",lm=null,db=[],cur=null,ser=[],fpsAuto=0,busy=false;
+let last=null,mode="CMJ",lm=null,db=[],cur=null,ser=[],fpsAuto=0,busy=false;
 try{db=JSON.parse(localStorage.getItem("sv")||"[]")}catch{}
 {const seen=new Set();db=db.filter(p=>p&&typeof p.name=="string"&&Array.isArray(p.tr));db.forEach((p,k)=>{if(!p.id||seen.has(String(p.id)))p.id=Date.now()+k+1;seen.add(String(p.id))})}
 const save=()=>{try{localStorage.setItem("sv",JSON.stringify(db))}catch{}};
@@ -123,6 +132,7 @@ function ask(p){
  save();renderProf(p.id);
 }
 function renderProf(id){
+ if(last&&(!id||String(id)!=String(last.p.id))){last=null;$("#man").style.display="none"}
  $("#prof").innerHTML=db.length?db.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(""):'<option value="">Sin perfiles</option>';
  if(id)$("#prof").value=String(id);
  cur=db.find(p=>String(p.id)==$("#prof").value)||db[0]||null;if(cur)$("#prof").value=String(cur.id);
@@ -177,7 +187,7 @@ async function detFps(v){
 }
 async function load(f){
  const v=$("#v"),ov=$("#ov");
- $("#res").style.display="none";
+ $("#res").style.display="none";last=null;$("#man").style.display="none";
  if(v.src)URL.revokeObjectURL(v.src);
  v.src=URL.createObjectURL(f);v.load();await once(v,"loadedmetadata");
  /* iOS no decodifica cuadros hasta reproducir: se reproduce un instante para "despertar" el video */
@@ -281,8 +291,10 @@ async function analyze(){
  const r=measure(S,dt);
  if(r.error){msg(r.error,1);return}
  const c=calc(r.J,cur.mass);
- cur.tr.push({d:Date.now(),m:mode,h:c.h,T:c.T,key:c.key,mx:c.mx,det:c.det});save();
+ const rec={d:Date.now(),m:mode,h:c.h,T:c.T,key:c.key,mx:c.mx,det:c.det};cur.tr.push(rec);save();
  show(r,c);renderProf(cur.id);$("#res").style.display="block";
+ last=mode=="RJ"?null:{r,c,rec,p:cur,s0,dt,m:mode,auto:{...r.J[0]},fT:Math.round(r.J[0].to/dt),fL:Math.round(r.J[0].ld/dt)};
+ $("#man").style.display=last?"block":"none";$("#manp").style.display="none";
  msg(`Guardado en el perfil de ${cur.name}.`);serie(c);
 }
 
@@ -295,6 +307,25 @@ function serie(c){
  const m=avg(ser),sd=Math.sqrt(ser.reduce((s,x)=>s+(x-m)**2,0)/2);
  b.textContent=`Serie completa · Mejor ${Math.max(...ser).toFixed(1)} cm · Promedio ${m.toFixed(1)} cm · CV ${(sd/m*100).toFixed(1)} % (menos de 5 % indica buena consistencia)`;
 }
+/* ---------- corrección manual (opcional) ---------- */
+function manShow(k){
+ const L=last;$("#mT").textContent=`cuadro ${L.fT} · ${(L.fT*L.dt).toFixed(3)} s`;$("#mL").textContent=`cuadro ${L.fL} · ${(L.fL*L.dt).toFixed(3)} s`;
+ const f=k=="L"?L.fL:L.fT,v=$("#v");v.pause();v.currentTime=L.s0+(f+.5)*L.dt;
+ const ov=$("#ov");ov.getContext("2d").clearRect(0,0,ov.width,ov.height);
+}
+function manApply(j){
+ const L=last,c=calc([j],L.p.mass);Object.assign(L.rec,{h:c.h,T:c.T,key:c.key,mx:c.mx,man:j.man?1:0});save();
+ L.r.J=[j];show(L.r,c);
+ if(ser.length&&L.m==mode&&$("#p3").checked){ser.pop();serie(c)}
+ if(cur&&cur.id==L.p.id){const res=$("#res").style.display;renderProf(cur.id);$("#res").style.display=res}
+}
+$("#manb").onclick=()=>{if(!last)return;const o=$("#manp").style.display=="none";$("#manp").style.display=o?"block":"none";if(o){manShow("T");$("#stage").scrollIntoView({behavior:"smooth",block:"center"})}};
+$("#manp").addEventListener("click",e=>{const b=e.target.closest("button[data-k]");if(!b||!last)return;const k="f"+b.dataset.k,n=Math.max(0,last[k]+ +b.dataset.d),T=k=="fT"?n:last.fT,L=k=="fL"?n:last.fL;if(L-T>=2)last[k]=n;manShow(b.dataset.k)});
+$("#mok").onclick=()=>{if(!last)return;const T=(last.fL-last.fT)*last.dt,h=G*T*T/8*100;
+ if(!(h>1&&h<120))return alert("Con esas marcas la altura no tiene sentido. Revisá despegue y caída.");
+ manApply({...last.auto,T,h,to:last.fT*last.dt,ld:last.fL*last.dt,err:G*T*last.dt/4*100,man:1});msg("Corrección guardada.")};
+$("#mx0").onclick=()=>{if(!last)return;last.fT=Math.round(last.auto.to/last.dt);last.fL=Math.round(last.auto.ld/last.dt);manApply({...last.auto});manShow("T");msg("Volviste a la medición automática.")};
+
 /* ---------- medición ---------- */
 function fit(S,y,l,r,dt){
  let k=l;for(let i=l;i<=r;i++)if(y[i]>y[k])k=i;
@@ -364,8 +395,8 @@ function chart(r){
  r.t.forEach((t,i)=>i?g.lineTo(X(t),Y(r.y[i])):g.moveTo(X(t),Y(r.y[i])));g.stroke();
  g.strokeStyle=css.getPropertyValue("--hot");
  for(const j of r.J){
-  g.setLineDash([5,4]);g.beginPath();
-  for(let i=0;i<=30;i++){const t=j.to+(j.ld-j.to)*i/30,x=t-j.tk,v=j.a*x*x+j.b*x+j.c;i?g.lineTo(X(t),Y(v)):g.moveTo(X(t),Y(v))}g.stroke();
+  if(!j.man){g.setLineDash([5,4]);g.beginPath();
+  for(let i=0;i<=30;i++){const t=j.to+(j.ld-j.to)*i/30,x=t-j.tk,v=j.a*x*x+j.b*x+j.c;i?g.lineTo(X(t),Y(v)):g.moveTo(X(t),Y(v))}g.stroke();}
   g.setLineDash([]);[j.to,j.ld].forEach(t=>{g.beginPath();g.moveTo(X(t),Y(0)-6);g.lineTo(X(t),Y(0)+6);g.stroke()});
  }
 }
